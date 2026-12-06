@@ -40,11 +40,12 @@ class MainActivity : ComponentActivity() {
                     } else {
                         ExplorationScreen(
                             uiState = uiState,
-                            onMove = viewModel::movePlayer,
-                            onMoveToAdjacentTile = viewModel::moveToAdjacentTile,
+                            onStepDirection = viewModel::stepInDirection,
+                            onTapWorld = viewModel::setWalkTarget,
+                            onTickWalkTarget = viewModel::stepTowardWalkTarget,
                             onOpenMap = viewModel::openMapOverlay,
                             onOpenBag = viewModel::openBagOverlay,
-                            onOpenInspector = viewModel::openCurrentTileInspector,
+                            onOpenInspector = viewModel::openCurrentLandmarkInspector,
                             onToggleTts = viewModel::toggleTts,
                             onSpeakText = viewModel::speakText,
                             onDismissFeedback = viewModel::dismissFeedback,

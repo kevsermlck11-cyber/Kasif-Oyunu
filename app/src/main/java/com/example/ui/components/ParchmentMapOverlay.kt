@@ -1,12 +1,14 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -53,31 +56,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.WorldMapData
-import com.example.model.BiomeType
 import com.example.model.LandmarkType
-import com.example.model.MapTile
+import com.example.model.WorldLandmark
 import com.example.ui.GameUiState
 import com.example.ui.theme.AdventureGreen
-import com.example.ui.theme.BiomeForest
-import com.example.ui.theme.BiomeMeadow
-import com.example.ui.theme.BiomePeak
-import com.example.ui.theme.BiomeSand
-import com.example.ui.theme.BiomeWater
 import com.example.ui.theme.NightSkyNavy
 import com.example.ui.theme.ParchmentCream
-import com.example.ui.theme.ParchmentDeep
 import com.example.ui.theme.TreasureAmber
 import com.example.ui.theme.TreasureGold
+import kotlin.math.roundToInt
 
 @Composable
 fun ParchmentMapOverlay(
@@ -86,9 +88,11 @@ fun ParchmentMapOverlay(
 ) {
     BackHandler(onBack = onClose)
 
-    var selectedTile by remember {
-        mutableStateOf<MapTile?>(
-            uiState.nextMainTargetCoord?.let { (tx, ty) -> uiState.worldGrid[ty][tx] }
+    var selectedLandmark by remember {
+        val targetCoord = uiState.nextMainTargetCoord
+        mutableStateOf<WorldLandmark?>(
+            WorldMapData.landmarks.firstOrNull { (it.x to it.y) == targetCoord }
+                ?: WorldMapData.landmarks.firstOrNull()
         )
     }
 
@@ -114,7 +118,7 @@ fun ParchmentMapOverlay(
                     contentDescription = null,
                     modifier = Modifier
                         .matchParentSize()
-                        .alpha(0.28f),
+                        .alpha(0.30f),
                     contentScale = ContentScale.Crop
                 )
 
@@ -155,7 +159,7 @@ fun ParchmentMapOverlay(
                                     color = Color(0xFF2B2118)
                                 )
                                 Text(
-                                    text = "Bir noktaya dokunup yönüne bak!",
+                                    text = "Haritadaki noktalara dokunup yönüne bak!",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFF5D4D3E)
                                 )
@@ -193,7 +197,6 @@ fun ParchmentMapOverlay(
                         )
                     }
 
-                    // North indicator
                     Text(
                         text = "▲ KUZEY (Yukarı)",
                         style = MaterialTheme.typography.labelLarge,
@@ -213,45 +216,118 @@ fun ParchmentMapOverlay(
                             modifier = Modifier.padding(end = 6.dp)
                         )
 
-                        // 8x8 World Map Grid
-                        Column(
+                        // Continuous Panoramic Island Map
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ParchmentDeep.copy(alpha = 0.7f))
-                                .border(2.dp, Color(0xFFB09362), RoundedCornerShape(14.dp))
-                                .padding(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(2.5.dp, Color(0xFF8C6D46), RoundedCornerShape(16.dp))
                         ) {
-                            for (y in 0 until WorldMapData.GRID_SIZE) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    for (x in 0 until WorldMapData.GRID_SIZE) {
-                                        val tile = uiState.worldGrid[y][x]
-                                        val isPlayer = x == uiState.playerX && y == uiState.playerY
-                                        val isDiscovered = (x to y) in uiState.discoveredCoords
-                                        val isMainTarget = uiState.nextMainTargetCoord == (x to y)
-                                        val quest = tile.questId?.let { WorldMapData.questById[it] }
-                                        val isCompleted = quest != null && quest.id in uiState.completedQuestIds
-                                        val isLandmarkVisible = tile.landmark != LandmarkType.NONE
+                            val density = LocalDensity.current
+                            val mapWidthPx = with(density) { maxWidth.toPx() }
+                            val mapHeightPx = with(density) { maxHeight.toPx() }
 
-                                        ParchmentGridCell(
-                                            tile = tile,
-                                            isPlayer = isPlayer,
-                                            isDiscovered = isDiscovered,
-                                            isMainTarget = isMainTarget,
-                                            isCompleted = isCompleted,
-                                            isSelected = selectedTile?.x == x && selectedTile?.y == y,
-                                            isLandmarkVisible = isLandmarkVisible,
-                                            onClick = { selectedTile = tile },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(1f)
+                            Image(
+                                painter = painterResource(id = R.drawable.img_nature_world_1796551610275),
+                                contentDescription = "Altın Pusula Adası tam haritası",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            // Explorer breadcrumb trail & live location pin
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                if (uiState.trailPoints.size >= 2) {
+                                    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                    for (i in 0 until uiState.trailPoints.lastIndex) {
+                                        val p1 = uiState.trailPoints[i]
+                                        val p2 = uiState.trailPoints[i + 1]
+                                        drawLine(
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            start = Offset(p1.first * size.width, p1.second * size.height),
+                                            end = Offset(p2.first * size.width, p2.second * size.height),
+                                            strokeWidth = 4f,
+                                            cap = StrokeCap.Round,
+                                            pathEffect = dash
                                         )
                                     }
                                 }
+                            }
+
+                            // Landmarks on the panoramic map
+                            WorldMapData.landmarks.forEach { landmark ->
+                                val isCompleted = landmark.questId != null &&
+                                    landmark.questId in uiState.completedQuestIds
+                                val isMainTarget = uiState.nextMainTargetCoord == (landmark.x to landmark.y)
+                                val isSelected = selectedLandmark?.id == landmark.id
+
+                                val icon = when (landmark.landmarkType) {
+                                    LandmarkType.ANTHILL_MAIN, LandmarkType.ANTHILL_FREE -> Icons.Rounded.BugReport
+                                    LandmarkType.SUN_MEADOW_MAIN, LandmarkType.MORNING_SUN_FREE, LandmarkType.EVENING_COVE_FREE -> Icons.Rounded.WbSunny
+                                    LandmarkType.POLARIS_PEAK_MAIN, LandmarkType.STAR_STONE_FREE -> Icons.Rounded.NightlightRound
+                                    LandmarkType.MOSS_TREE_FREE -> Icons.Rounded.Park
+                                    LandmarkType.TREASURE_CHEST -> Icons.Rounded.Star
+                                    LandmarkType.START_CAMP -> Icons.Rounded.Flag
+                                }
+
+                                val pinColor = when {
+                                    isCompleted -> AdventureGreen
+                                    isMainTarget -> TreasureGold
+                                    landmark.landmarkType == LandmarkType.START_CAMP -> NightSkyNavy
+                                    else -> TreasureAmber
+                                }
+
+                                val pinSizePx = with(density) { 26.dp.toPx() }
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                (landmark.x * mapWidthPx - pinSizePx / 2f).roundToInt(),
+                                                (landmark.y * mapHeightPx - pinSizePx / 2f).roundToInt()
+                                            )
+                                        }
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(pinColor)
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.5.dp,
+                                            color = if (isSelected) NightSkyNavy else Color.White,
+                                            shape = CircleShape
+                                        )
+                                        .clickable { selectedLandmark = landmark },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCompleted) Icons.Rounded.CheckCircle else icon,
+                                        contentDescription = landmark.title,
+                                        tint = if (isMainTarget && !isCompleted) Color(0xFF3E2600) else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            // Kaşif Efe current position badge
+                            val efeSizePx = with(density) { 30.dp.toPx() }
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            (uiState.posX * mapWidthPx - efeSizePx / 2f).roundToInt(),
+                                            (uiState.posY * mapHeightPx - efeSizePx / 2f).roundToInt()
+                                        )
+                                    }
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(AdventureGreen)
+                                    .border(2.5.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Efe",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 
@@ -276,44 +352,39 @@ fun ParchmentMapOverlay(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        MapLegendDot(color = AdventureGreen, label = "Efe")
+                        MapLegendDot(color = AdventureGreen, label = "Efe / Tamam")
                         MapLegendDot(color = TreasureGold, label = "Ana Hedef")
                         MapLegendDot(color = TreasureAmber, label = "Serbest Görev")
-                        MapLegendDot(color = Color(0xFF9C8E74), label = "Sisli Alan")
                     }
 
-                    // Selected Tile Direction Tooltip
-                    selectedTile?.let { tile ->
+                    // Selected Landmark Direction Tooltip
+                    selectedLandmark?.let { landmark ->
                         val dirHint = WorldMapData.getRelativeDirectionHint(
-                            uiState.playerX,
-                            uiState.playerY,
-                            tile.x,
-                            tile.y
+                            uiState.posX,
+                            uiState.posY,
+                            landmark.x,
+                            landmark.y
                         )
-                        val quest = tile.questId?.let { WorldMapData.questById[it] }
+                        val quest = landmark.questId?.let { WorldMapData.questById[it] }
                         val tag = when {
-                            tile.landmark == LandmarkType.TREASURE_CHEST -> "Büyük Hazine"
+                            landmark.landmarkType == LandmarkType.TREASURE_CHEST -> "Büyük Hazine"
                             quest?.isMainStory == true -> "Ana Hikâye İpucu"
                             quest != null -> "Serbest Görev"
-                            else -> tile.biome.displayName
+                            else -> "Başlangıç"
                         }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.90f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = "${tile.title} • $tag",
+                                    text = "${landmark.title} • $tag",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color(0xFF2B2118)
                                 )
                                 Text(
-                                    text = if (tile.x == uiState.playerX && tile.y == uiState.playerY) {
-                                        "Şu an tam buradasın!"
-                                    } else {
-                                        "Kaşif Efe'ye göre: $dirHint"
-                                    },
+                                    text = "Kaşif Efe'ye göre: $dirHint",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = AdventureGreen,
                                     fontWeight = FontWeight.Bold
@@ -332,121 +403,11 @@ fun ParchmentMapOverlay(
                         colors = ButtonDefaults.buttonColors(containerColor = AdventureGreen)
                     ) {
                         Text(
-                            text = "Haritayı Kapat ve İlerle",
+                            text = "Haritayı Kapat ve Doğada İlerle",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ParchmentGridCell(
-    tile: MapTile,
-    isPlayer: Boolean,
-    isDiscovered: Boolean,
-    isMainTarget: Boolean,
-    isCompleted: Boolean,
-    isSelected: Boolean,
-    isLandmarkVisible: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val baseColor = when {
-        !isDiscovered && !isLandmarkVisible -> Color(0xFFD6C7A9)
-        tile.biome == BiomeType.KUMSAL -> BiomeSand
-        tile.biome == BiomeType.CAYIR -> BiomeMeadow
-        tile.biome == BiomeType.ORMAN -> BiomeForest
-        tile.biome == BiomeType.TEPE -> BiomePeak
-        else -> BiomeWater
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(baseColor)
-            .border(
-                width = when {
-                    isPlayer -> 2.5.dp
-                    isMainTarget -> 2.dp
-                    isSelected -> 2.dp
-                    else -> 0.5.dp
-                },
-                color = when {
-                    isPlayer -> Color.White
-                    isMainTarget -> TreasureGold
-                    isSelected -> NightSkyNavy
-                    else -> Color(0xFF8C734B).copy(alpha = 0.45f)
-                },
-                shape = RoundedCornerShape(6.dp)
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        when {
-            isPlayer -> {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(AdventureGreen),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "E",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            tile.landmark == LandmarkType.TREASURE_CHEST -> {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = "Büyük Hazine",
-                    tint = Color(0xFFB36800),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            isCompleted -> {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Tamamlandı",
-                    tint = AdventureGreen,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            isMainTarget -> {
-                Icon(
-                    imageVector = Icons.Rounded.Flag,
-                    contentDescription = tile.title,
-                    tint = Color(0xFF9C4D00),
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            isLandmarkVisible -> {
-                val icon = when (tile.landmark) {
-                    LandmarkType.ANTHILL_MAIN, LandmarkType.ANTHILL_FREE -> Icons.Rounded.BugReport
-                    LandmarkType.SUN_MEADOW_MAIN, LandmarkType.MORNING_SUN_FREE, LandmarkType.EVENING_COVE_FREE -> Icons.Rounded.WbSunny
-                    LandmarkType.POLARIS_PEAK_MAIN, LandmarkType.STAR_STONE_FREE -> Icons.Rounded.NightlightRound
-                    LandmarkType.MOSS_TREE_FREE -> Icons.Rounded.Park
-                    else -> Icons.Rounded.Flag
-                }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = tile.title,
-                    tint = if (tile.biome == BiomeType.TEPE) Color.White else Color(0xFF3E2600),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-            !isDiscovered -> {
-                Text(
-                    text = "?",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF7B6B4F)
-                )
             }
         }
     }

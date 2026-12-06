@@ -6,11 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.GameProgressRepository
 import com.example.data.SavedGameProgress
 import com.example.data.WorldMapData
-import com.example.data.initialDiscoveredCoords
+import com.example.model.BiomeType
 import com.example.model.Direction
 import com.example.model.LandmarkType
-import com.example.model.MapTile
 import com.example.model.Quest
+import com.example.model.WorldLandmark
 import com.example.tts.TurkishTtsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 
 sealed interface GameOverlay {
     data object None : GameOverlay
@@ -36,20 +38,24 @@ data class GameUiState(
     val isInitialized: Boolean = false,
     val isOnWelcomeScreen: Boolean = true,
     val hasSavedAdventure: Boolean = false,
-    val worldGrid: List<List<MapTile>> = WorldMapData.createWorldGrid(),
-    val playerX: Int = WorldMapData.START_X,
-    val playerY: Int = WorldMapData.START_Y,
-    val lastMoveDirection: Direction = Direction.KUZEY,
-    val discoveredCoords: Set<Pair<Int, Int>> = initialDiscoveredCoords(),
+    val posX: Float = WorldMapData.START_X,
+    val posY: Float = WorldMapData.START_Y,
+    val walkTarget: Pair<Float, Float>? = null,
+    val facingDirection: Direction = Direction.KUZEY,
+    val trailPoints: List<Pair<Float, Float>> = listOf(WorldMapData.START_X to WorldMapData.START_Y),
     val completedQuestIds: Set<String> = emptySet(),
     val treasureFound: Boolean = false,
     val totalStars: Int = 0,
     val ttsEnabled: Boolean = true,
     val activeOverlay: GameOverlay = GameOverlay.None,
-    val feedback: FeedbackMessage? = null
+    val feedback: FeedbackMessage? = null,
+    val lastTriggeredLandmarkId: String? = null
 ) {
-    val currentTile: MapTile
-        get() = worldGrid[playerY][playerX]
+    val currentBiome: BiomeType
+        get() = WorldMapData.describeBiomeAt(posX, posY)
+
+    val nearbyLandmark: WorldLandmark?
+        get() = WorldMapData.findNearestLandmark(posX, posY)
 
     val mainQuests: List<Quest>
         get() = WorldMapData.quests.filter { it.isMainStory }.sortedBy { it.stageOrder }
@@ -63,15 +69,18 @@ data class GameUiState(
     val completedFreeCount: Int
         get() = freeQuests.count { it.id in completedQuestIds }
 
-    val nextMainTargetCoord: Pair<Int, Int>?
+    val nextMainTargetCoord: Pair<Float, Float>?
         get() {
             val nextQuest = mainQuests.firstOrNull { it.id !in completedQuestIds }
             return when {
-                nextQuest != null -> nextQuest.tileX to nextQuest.tileY
+                nextQuest != null -> nextQuest.posX to nextQuest.posY
                 !treasureFound -> WorldMapData.TREASURE_X to WorldMapData.TREASURE_Y
                 else -> null
             }
         }
+
+    val currentLocationLabel: String
+        get() = nearbyLandmark?.title ?: currentBiome.displayName
 
     val currentObjectiveText: String
         get() {
@@ -79,17 +88,17 @@ data class GameUiState(
             return when {
                 nextQuest != null -> {
                     val dirHint = WorldMapData.getRelativeDirectionHint(
-                        playerX,
-                        playerY,
-                        nextQuest.tileX,
-                        nextQuest.tileY
+                        posX,
+                        posY,
+                        nextQuest.posX,
+                        nextQuest.posY
                     )
                     "Ana Görev: ${nextQuest.title} ($dirHint)"
                 }
                 !treasureFound -> {
                     val dirHint = WorldMapData.getRelativeDirectionHint(
-                        playerX,
-                        playerY,
+                        posX,
+                        posY,
                         WorldMapData.TREASURE_X,
                         WorldMapData.TREASURE_Y
                     )
@@ -108,6 +117,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
+    private var lastPersistMillis: Long = 0L
+
     init {
         viewModelScope.launch {
             val saved = repository.progressFlow.first()
@@ -115,9 +126,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     isInitialized = true,
                     hasSavedAdventure = saved.hasStarted,
-                    playerX = saved.playerX,
-                    playerY = saved.playerY,
-                    discoveredCoords = saved.discoveredCoords,
+                    posX = saved.posX,
+                    posY = saved.posY,
+                    trailPoints = saved.trailPoints,
                     completedQuestIds = saved.completedQuestIds,
                     treasureFound = saved.treasureFound,
                     totalStars = saved.totalStars,
@@ -129,20 +140,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startNewAdventure() {
         val currentTts = _uiState.value.ttsEnabled
-        val initialCoords = initialDiscoveredCoords()
+        val startTrail = listOf(WorldMapData.START_X to WorldMapData.START_Y)
         _uiState.update { state ->
             state.copy(
                 isOnWelcomeScreen = false,
                 hasSavedAdventure = true,
-                playerX = WorldMapData.START_X,
-                playerY = WorldMapData.START_Y,
-                discoveredCoords = initialCoords,
+                posX = WorldMapData.START_X,
+                posY = WorldMapData.START_Y,
+                walkTarget = null,
+                facingDirection = Direction.KUZEY,
+                trailPoints = startTrail,
                 completedQuestIds = emptySet(),
                 treasureFound = false,
                 totalStars = 0,
                 activeOverlay = GameOverlay.None,
+                lastTriggeredLandmarkId = null,
                 feedback = FeedbackMessage(
-                    text = "Pıtır: 'Haritana dokunarak ilk hedefin Kuzey'de olduğunu görebilirsin!'",
+                    text = "Pıtır: 'Doğada yürümek için okları basılı tut veya patikaya dokun! Haritana da ara ara bakabilirsin.'",
                     isPositive = true
                 )
             )
@@ -157,113 +171,175 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(
                 isOnWelcomeScreen = false,
+                walkTarget = null,
                 activeOverlay = GameOverlay.None
             )
         }
         speakIfEnabled(_uiState.value.currentObjectiveText)
     }
 
-    fun movePlayer(direction: Direction) {
+    fun setWalkTarget(targetX: Float, targetY: Float) {
+        val clampedX = targetX.coerceIn(0.08f, 0.92f)
+        val clampedY = targetY.coerceIn(0.08f, 0.92f)
+        _uiState.update { it.copy(walkTarget = clampedX to clampedY) }
+    }
+
+    fun clearWalkTarget() {
+        _uiState.update { it.copy(walkTarget = null) }
+    }
+
+    fun stepInDirection(direction: Direction, stepSize: Float = 0.028f) {
+        moveByDelta(direction.dx * stepSize, direction.dy * stepSize, direction)
+    }
+
+    fun stepTowardWalkTarget(stepSize: Float = 0.015f) {
         val current = _uiState.value
-        val nextX = current.playerX + direction.dx
-        val nextY = current.playerY + direction.dy
-
-        if (nextX !in 0 until WorldMapData.GRID_SIZE || nextY !in 0 until WorldMapData.GRID_SIZE) {
-            val edgeMessage = "Pıtır: '${direction.turkishName} ucuna ulaştık! Ada sınırının dışına çıkamayız.'"
-            _uiState.update { it.copy(feedback = FeedbackMessage(edgeMessage, isPositive = false)) }
-            speakIfEnabled(edgeMessage)
+        val target = current.walkTarget ?: return
+        val dx = target.first - current.posX
+        val dy = target.second - current.posY
+        val distance = hypot(dx, dy)
+        if (distance <= stepSize) {
+            _uiState.update { it.copy(walkTarget = null) }
             return
         }
+        val dominantDir = if (abs(dx) > abs(dy)) {
+            if (dx > 0f) Direction.DOGU else Direction.BATI
+        } else {
+            if (dy < 0f) Direction.KUZEY else Direction.GUNEY
+        }
+        val moved = moveByDelta(
+            deltaX = (dx / distance) * stepSize,
+            deltaY = (dy / distance) * stepSize,
+            direction = dominantDir
+        )
+        if (!moved) {
+            _uiState.update { it.copy(walkTarget = null) }
+        }
+    }
 
-        val targetTile = current.worldGrid[nextY][nextX]
-        if (!targetTile.isWalkable) {
-            val waterMessage = "Pıtır: '${direction.turkishName} tarafında derin su var! Başka bir yoldan dolaşalım.'"
-            _uiState.update { it.copy(feedback = FeedbackMessage(waterMessage, isPositive = false)) }
-            speakIfEnabled(waterMessage)
-            return
+    private fun moveByDelta(deltaX: Float, deltaY: Float, direction: Direction): Boolean {
+        val current = _uiState.value
+        if (current.activeOverlay != GameOverlay.None) return false
+
+        val candidateX = (current.posX + deltaX).coerceIn(0.08f, 0.92f)
+        val candidateY = (current.posY + deltaY).coerceIn(0.08f, 0.92f)
+
+        // Allow sliding smoothly along X or Y if hitting diagonal water edge
+        val nextCoord: Pair<Float, Float>? = when {
+            WorldMapData.isPointWalkable(candidateX, candidateY) -> candidateX to candidateY
+            WorldMapData.isPointWalkable(candidateX, current.posY) -> candidateX to current.posY
+            WorldMapData.isPointWalkable(current.posX, candidateY) -> current.posX to candidateY
+            else -> null
         }
 
-        val newlyDiscovered = revealSurroundingTiles(nextX, nextY, current.discoveredCoords)
-        val tileQuest = targetTile.questId?.let { WorldMapData.questById[it] }
+        if (nextCoord == null) {
+            val waterMsg = "Pıtır: '${direction.turkishName} tarafında derin su var! Kıyıdan veya patikadan dolaşalım.'"
+            _uiState.update {
+                it.copy(
+                    facingDirection = direction,
+                    walkTarget = null,
+                    feedback = FeedbackMessage(waterMsg, isPositive = false)
+                )
+            }
+            return false
+        }
+
+        val (nx, ny) = nextCoord
+        val lastTrail = current.trailPoints.lastOrNull()
+        val updatedTrail = if (lastTrail == null || hypot(nx - lastTrail.first, ny - lastTrail.second) >= 0.025f) {
+            (current.trailPoints + (nx to ny)).takeLast(120)
+        } else {
+            current.trailPoints
+        }
+
+        val nearby = WorldMapData.findNearestLandmark(nx, ny)
+        val quest = nearby?.questId?.let { WorldMapData.questById[it] }
 
         var nextOverlay: GameOverlay = GameOverlay.None
-        var newFeedback: FeedbackMessage? = null
+        var newFeedback: FeedbackMessage? = current.feedback
         var updatedTreasureFound = current.treasureFound
         var updatedStars = current.totalStars
+        var updatedLastTrigger = current.lastTriggeredLandmarkId
+        var nextWalkTarget = current.walkTarget
 
-        if (targetTile.landmark == LandmarkType.TREASURE_CHEST) {
-            if (current.completedMainCount >= current.mainQuests.size) {
-                if (!current.treasureFound) {
-                    updatedTreasureFound = true
-                    updatedStars += 5
-                }
-                nextOverlay = GameOverlay.TreasureVictory
-                speakIfEnabled("Yaşasın! Büyük Hazine Sandığı'nı buldun!")
-            } else {
-                val missingCount = current.mainQuests.size - current.completedMainCount
-                val lockMsg = "Pıtır: 'Hazine sandığı burada ama kilitli! Açmak için $missingCount ana doğa ipucunu daha çözmeliyiz.'"
-                newFeedback = FeedbackMessage(lockMsg, isPositive = false)
-                speakIfEnabled(lockMsg)
+        if (nearby == null) {
+            updatedLastTrigger = null
+            if (current.feedback?.isPositive == false) {
+                newFeedback = null
             }
-        } else if (tileQuest != null && tileQuest.id !in current.completedQuestIds) {
-            nextOverlay = GameOverlay.QuestInspector(tileQuest)
-            speakIfEnabled(tileQuest.storyIntro)
-        } else if (tileQuest != null) {
-            newFeedback = FeedbackMessage(
-                text = "Pıtır: '${tileQuest.title} görevini zaten tamamladın. İstersen tekrar inceleyebilirsin!'",
-                isPositive = true
-            )
-        } else {
-            val stepHint = "Kaşif Efe ${direction.turkishName} yönüne 1 adım ilerledi (${targetTile.title})."
-            newFeedback = FeedbackMessage(stepHint, isPositive = true)
+        } else if (nearby.id != current.lastTriggeredLandmarkId) {
+            updatedLastTrigger = nearby.id
+            if (nearby.landmarkType == LandmarkType.TREASURE_CHEST) {
+                if (current.completedMainCount >= current.mainQuests.size) {
+                    if (!current.treasureFound) {
+                        updatedTreasureFound = true
+                        updatedStars += 5
+                    }
+                    nextWalkTarget = null
+                    nextOverlay = GameOverlay.TreasureVictory
+                    speakIfEnabled("Yaşasın! Büyük Hazine Sandığı'nı buldun!")
+                } else {
+                    val missing = current.mainQuests.size - current.completedMainCount
+                    val lockMsg = "Pıtır: 'Hazine sandığı burada ama kilitli! Açmak için $missing ana doğa ipucunu daha çözmeliyiz.'"
+                    newFeedback = FeedbackMessage(lockMsg, isPositive = false)
+                    speakIfEnabled(lockMsg)
+                }
+            } else if (quest != null && quest.id !in current.completedQuestIds) {
+                nextWalkTarget = null
+                nextOverlay = GameOverlay.QuestInspector(quest)
+                speakIfEnabled(quest.storyIntro)
+            } else if (quest != null) {
+                newFeedback = FeedbackMessage(
+                    text = "Pıtır: '${quest.title} görevini tamamladın. İstersen tekrar inceleyebilirsin!'",
+                    isPositive = true
+                )
+            }
         }
 
         _uiState.update { state ->
             state.copy(
-                playerX = nextX,
-                playerY = nextY,
-                lastMoveDirection = direction,
-                discoveredCoords = newlyDiscovered,
+                posX = nx,
+                posY = ny,
+                facingDirection = direction,
+                trailPoints = updatedTrail,
                 treasureFound = updatedTreasureFound,
                 totalStars = updatedStars,
                 activeOverlay = nextOverlay,
-                feedback = newFeedback
+                feedback = newFeedback,
+                lastTriggeredLandmarkId = updatedLastTrigger,
+                walkTarget = nextWalkTarget
             )
         }
-        persistCurrentState()
-    }
 
-    fun moveToAdjacentTile(targetX: Int, targetY: Int) {
-        val current = _uiState.value
-        val dx = targetX - current.playerX
-        val dy = targetY - current.playerY
-        val direction = Direction.entries.firstOrNull { it.dx == dx && it.dy == dy }
-        if (direction != null) {
-            movePlayer(direction)
+        val now = System.currentTimeMillis()
+        if (nextOverlay != GameOverlay.None || now - lastPersistMillis > 600L) {
+            lastPersistMillis = now
+            persistCurrentState()
         }
+        return true
     }
 
     fun openMapOverlay() {
-        _uiState.update { it.copy(activeOverlay = GameOverlay.ParchmentMap) }
+        _uiState.update { it.copy(walkTarget = null, activeOverlay = GameOverlay.ParchmentMap) }
         speakIfEnabled(_uiState.value.currentObjectiveText)
     }
 
     fun openBagOverlay() {
-        _uiState.update { it.copy(activeOverlay = GameOverlay.ExplorerBag) }
+        _uiState.update { it.copy(walkTarget = null, activeOverlay = GameOverlay.ExplorerBag) }
     }
 
-    fun openCurrentTileInspector() {
+    fun openCurrentLandmarkInspector() {
         val current = _uiState.value
-        val tile = current.currentTile
-        if (tile.landmark == LandmarkType.TREASURE_CHEST && current.completedMainCount >= current.mainQuests.size) {
-            _uiState.update { it.copy(activeOverlay = GameOverlay.TreasureVictory) }
+        val nearby = current.nearbyLandmark ?: return
+        if (nearby.landmarkType == LandmarkType.TREASURE_CHEST &&
+            current.completedMainCount >= current.mainQuests.size
+        ) {
+            _uiState.update { it.copy(walkTarget = null, activeOverlay = GameOverlay.TreasureVictory) }
             return
         }
-        val quest = tile.questId?.let { WorldMapData.questById[it] }
-        if (quest != null) {
-            _uiState.update { it.copy(activeOverlay = GameOverlay.QuestInspector(quest)) }
-            speakIfEnabled(quest.storyIntro)
-        }
+        val quest = nearby.questId?.let { WorldMapData.questById[it] } ?: return
+        _uiState.update { it.copy(walkTarget = null, activeOverlay = GameOverlay.QuestInspector(quest)) }
+        speakIfEnabled(quest.storyIntro)
     }
 
     fun closeOverlay() {
@@ -319,7 +395,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun returnToWelcome() {
         ttsManager.stop()
-        _uiState.update { it.copy(isOnWelcomeScreen = true, activeOverlay = GameOverlay.None) }
+        persistCurrentState()
+        _uiState.update {
+            it.copy(
+                isOnWelcomeScreen = true,
+                walkTarget = null,
+                activeOverlay = GameOverlay.None
+            )
+        }
     }
 
     private fun speakIfEnabled(text: String) {
@@ -328,33 +411,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun revealSurroundingTiles(
-        centerX: Int,
-        centerY: Int,
-        existing: Set<Pair<Int, Int>>
-    ): Set<Pair<Int, Int>> {
-        val next = existing.toMutableSet()
-        for (dy in -1..1) {
-            for (dx in -1..1) {
-                val nx = centerX + dx
-                val ny = centerY + dy
-                if (nx in 0 until WorldMapData.GRID_SIZE && ny in 0 until WorldMapData.GRID_SIZE) {
-                    next.add(nx to ny)
-                }
-            }
-        }
-        return next
-    }
-
     private fun persistCurrentState() {
         val state = _uiState.value
         viewModelScope.launch {
             repository.saveProgress(
                 SavedGameProgress(
                     hasStarted = state.hasSavedAdventure,
-                    playerX = state.playerX,
-                    playerY = state.playerY,
-                    discoveredCoords = state.discoveredCoords,
+                    posX = state.posX,
+                    posY = state.posY,
+                    trailPoints = state.trailPoints,
                     completedQuestIds = state.completedQuestIds,
                     treasureFound = state.treasureFound,
                     totalStars = state.totalStars,
@@ -366,6 +431,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        persistCurrentState()
         ttsManager.shutdown()
     }
 }

@@ -3,25 +3,30 @@ package com.example
 import com.example.data.WorldMapData
 import com.example.model.Direction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
 
     @Test
-    fun allQuestsAndTreasureAreOnWalkableTiles() {
-        val grid = WorldMapData.createWorldGrid()
-        assertEquals(WorldMapData.GRID_SIZE, grid.size)
-
-        assertTrue(grid[WorldMapData.START_Y][WorldMapData.START_X].isWalkable)
-        assertTrue(grid[WorldMapData.TREASURE_Y][WorldMapData.TREASURE_X].isWalkable)
+    fun allQuestsAndTreasureAreOnWalkableIslandTerrain() {
+        assertTrue(WorldMapData.isPointWalkable(WorldMapData.START_X, WorldMapData.START_Y))
+        assertTrue(WorldMapData.isPointWalkable(WorldMapData.TREASURE_X, WorldMapData.TREASURE_Y))
 
         WorldMapData.quests.forEach { quest ->
             assertTrue(
-                "Quest ${quest.id} tile must be walkable",
-                grid[quest.tileY][quest.tileX].isWalkable
+                "Quest ${quest.id} position must be walkable",
+                WorldMapData.isPointWalkable(quest.posX, quest.posY)
             )
         }
+    }
+
+    @Test
+    fun pondAndOuterOceanAreBlockedAsWater() {
+        assertFalse(WorldMapData.isPointWalkable(0.02f, 0.02f))
+        assertFalse(WorldMapData.isPointWalkable(0.58f, 0.45f))
+        assertFalse(WorldMapData.isPointWalkable(0.28f, 0.74f))
     }
 
     @Test
@@ -34,8 +39,8 @@ class ExampleUnitTest {
             WorldMapData.getRelativeDirectionHint(
                 WorldMapData.START_X,
                 WorldMapData.START_Y,
-                mainQuests[0].tileX,
-                mainQuests[0].tileY
+                mainQuests[0].posX,
+                mainQuests[0].posY
             )
         )
         assertEquals(Direction.KUZEY, mainQuests[0].correctDirection)
@@ -43,10 +48,10 @@ class ExampleUnitTest {
         assertEquals(
             "Doğu yönünde",
             WorldMapData.getRelativeDirectionHint(
-                mainQuests[0].tileX,
-                mainQuests[0].tileY,
-                mainQuests[1].tileX,
-                mainQuests[1].tileY
+                mainQuests[0].posX,
+                mainQuests[0].posY,
+                mainQuests[1].posX,
+                mainQuests[1].posY
             )
         )
         assertEquals(Direction.DOGU, mainQuests[1].correctDirection)
@@ -54,10 +59,10 @@ class ExampleUnitTest {
         assertEquals(
             "Kuzey yönünde",
             WorldMapData.getRelativeDirectionHint(
-                mainQuests[1].tileX,
-                mainQuests[1].tileY,
-                mainQuests[2].tileX,
-                mainQuests[2].tileY
+                mainQuests[1].posX,
+                mainQuests[1].posY,
+                mainQuests[2].posX,
+                mainQuests[2].posY
             )
         )
         assertEquals(Direction.KUZEY, mainQuests[2].correctDirection)
@@ -65,8 +70,8 @@ class ExampleUnitTest {
         assertEquals(
             "Batı yönünde",
             WorldMapData.getRelativeDirectionHint(
-                mainQuests[2].tileX,
-                mainQuests[2].tileY,
+                mainQuests[2].posX,
+                mainQuests[2].posY,
                 WorldMapData.TREASURE_X,
                 WorldMapData.TREASURE_Y
             )
@@ -74,10 +79,10 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun freeQuestsAllHaveUniqueTilesAndBadges() {
+    fun freeQuestsAllHaveDistinctLocations() {
         val freeQuests = WorldMapData.quests.filter { !it.isMainStory }
         assertEquals(5, freeQuests.size)
-        val coords = WorldMapData.quests.map { it.tileX to it.tileY }.toSet()
+        val coords = WorldMapData.quests.map { it.posX to it.posY }.toSet()
         assertEquals(WorldMapData.quests.size, coords.size)
     }
 }

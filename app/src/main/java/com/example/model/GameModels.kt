@@ -3,14 +3,14 @@ package com.example.model
 enum class Direction(
     val turkishName: String,
     val shortLabel: String,
-    val dx: Int,
-    val dy: Int,
+    val dx: Float,
+    val dy: Float,
     val degrees: Float
 ) {
-    KUZEY("Kuzey", "K", 0, -1, 0f),
-    DOGU("Doğu", "D", 1, 0, 90f),
-    GUNEY("Güney", "G", 0, 1, 180f),
-    BATI("Batı", "B", -1, 0, 270f)
+    KUZEY("Kuzey", "K", 0f, -1f, 0f),
+    DOGU("Doğu", "D", 1f, 0f, 90f),
+    GUNEY("Güney", "G", 0f, 1f, 180f),
+    BATI("Batı", "B", -1f, 0f, 270f)
 }
 
 enum class BiomeType(val displayName: String) {
@@ -18,11 +18,10 @@ enum class BiomeType(val displayName: String) {
     CAYIR("Güneşli Çayır"),
     ORMAN("Fısıldayan Orman"),
     TEPE("Yıldızlı Tepe"),
-    SU("Derin Deniz")
+    SU("Derin Su")
 }
 
 enum class LandmarkType {
-    NONE,
     START_CAMP,
     ANTHILL_MAIN,
     SUN_MEADOW_MAIN,
@@ -42,17 +41,15 @@ enum class NatureToolType {
     MOSS_CLEANER
 }
 
-data class MapTile(
-    val x: Int,
-    val y: Int,
-    val biome: BiomeType,
+data class WorldLandmark(
+    val id: String,
+    val x: Float,
+    val y: Float,
     val title: String,
-    val landmark: LandmarkType = LandmarkType.NONE,
+    val biome: BiomeType,
+    val landmarkType: LandmarkType,
     val questId: String? = null
-) {
-    val isWalkable: Boolean
-        get() = biome != BiomeType.SU
-}
+)
 
 data class Quest(
     val id: String,
@@ -70,8 +67,8 @@ data class Quest(
     val badgeTitle: String,
     val badgeDescription: String,
     val rewardStars: Int,
-    val tileX: Int,
-    val tileY: Int
+    val posX: Float,
+    val posY: Float
 )
 
 enum class SunTimeOfDay(val label: String, val hint: String) {

@@ -2,16 +2,24 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +28,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Backpack
@@ -40,8 +52,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NightlightRound
@@ -61,46 +71,52 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.WorldMapData
-import com.example.model.BiomeType
 import com.example.model.Direction
 import com.example.model.LandmarkType
-import com.example.model.MapTile
+import com.example.model.WorldLandmark
+import com.example.ui.GameOverlay
 import com.example.ui.GameUiState
 import com.example.ui.theme.AdventureGreen
-import com.example.ui.theme.BiomeForest
-import com.example.ui.theme.BiomeMeadow
-import com.example.ui.theme.BiomePeak
-import com.example.ui.theme.BiomeSand
-import com.example.ui.theme.BiomeWater
 import com.example.ui.theme.NightSkyNavy
 import com.example.ui.theme.TreasureAmber
 import com.example.ui.theme.TreasureGold
-import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @Composable
 fun ExplorationScreen(
     uiState: GameUiState,
-    onMove: (Direction) -> Unit,
-    onMoveToAdjacentTile: (Int, Int) -> Unit,
+    onStepDirection: (Direction) -> Unit,
+    onTapWorld: (Float, Float) -> Unit,
+    onTickWalkTarget: () -> Unit,
     onOpenMap: () -> Unit,
     onOpenBag: () -> Unit,
     onOpenInspector: () -> Unit,
@@ -110,11 +126,21 @@ fun ExplorationScreen(
     onBackHome: () -> Unit
 ) {
     val scrollState = rememberScrollState()
-    val currentTile = uiState.currentTile
-    val currentQuest = currentTile.questId?.let { WorldMapData.questById[it] }
-    val canInspectCurrent = currentQuest != null ||
-        (currentTile.landmark == LandmarkType.TREASURE_CHEST &&
+    val nearbyLandmark = uiState.nearbyLandmark
+    val nearbyQuest = nearbyLandmark?.questId?.let { WorldMapData.questById[it] }
+    val canInspectNearby = nearbyQuest != null ||
+        (nearbyLandmark?.landmarkType == LandmarkType.TREASURE_CHEST &&
             uiState.completedMainCount >= uiState.mainQuests.size)
+
+    // Smooth walk-to-tap loop
+    LaunchedEffect(uiState.walkTarget, uiState.activeOverlay) {
+        if (uiState.walkTarget != null && uiState.activeOverlay == GameOverlay.None) {
+            while (true) {
+                onTickWalkTarget()
+                delay(32L)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -185,7 +211,7 @@ fun ExplorationScreen(
                 }
             }
 
-            // Current Objective Banner (tappable to read aloud)
+            // Current Objective Banner
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surface,
@@ -218,7 +244,7 @@ fun ExplorationScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Konum: ${currentTile.title} • Haritaya bakarak yönünü bul!",
+                            text = "Bölge: ${uiState.currentLocationLabel} • Patikaya dokun veya yön tuşlarını basılı tut!",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -274,44 +300,31 @@ fun ExplorationScreen(
                 }
             }
 
-            // Close-up Local 3x3 Nature Viewport with Cardinal Labels
+            // Continuous Real Nature Scenery Viewport (Zero Blocks!)
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    DirectionEdgeTag(text = "▲ KUZEY")
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VerticalDirectionTag(text = "B\nA\nT\nI")
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        LocalViewportGrid(
-                            uiState = uiState,
-                            onTileClick = onMoveToAdjacentTile,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-                        VerticalDirectionTag(text = "D\nO\nĞ\nU")
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    DirectionEdgeTag(text = "▼ GÜNEY")
-                }
+                ContinuousNatureViewport(
+                    uiState = uiState,
+                    onTapWorld = onTapWorld,
+                    onTapLandmark = { landmark ->
+                        if (nearbyLandmark?.id == landmark.id && canInspectNearby) {
+                            onOpenInspector()
+                        } else {
+                            onTapWorld(landmark.x, landmark.y)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.08f)
+                )
             }
 
-            // Inspect Current Landmark Action if standing on a Quest/Treasure
-            AnimatedVisibility(visible = canInspectCurrent) {
+            // Context-Sensitive Inspect Landmark Button
+            AnimatedVisibility(visible = canInspectNearby) {
                 Button(
                     onClick = onOpenInspector,
                     modifier = Modifier
@@ -330,8 +343,8 @@ fun ExplorationScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (currentQuest != null) {
-                            "${currentQuest.title}: Doğayı İncele"
+                        text = if (nearbyQuest != null) {
+                            "${nearbyQuest.title}: Doğayı İncele"
                         } else {
                             "Büyük Hazine Sandığını Aç!"
                         },
@@ -340,19 +353,17 @@ fun ExplorationScreen(
                 }
             }
 
-            // Bottom Controls: Directional Walk Pad + Map & Bag Buttons
+            // Bottom Controls: Hold/Tap Compass Walk Pad + Map & Bag Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Compass Walk Pad
                 CompassWalkPad(
-                    onMove = onMove,
+                    onStepDirection = onStepDirection,
                     modifier = Modifier.weight(1.15f)
                 )
 
-                // Map & Bag Column
                 Column(
                     modifier = Modifier.weight(0.85f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -390,6 +401,316 @@ fun ExplorationScreen(
 }
 
 @Composable
+private fun ContinuousNatureViewport(
+    uiState: GameUiState,
+    onTapWorld: (Float, Float) -> Unit,
+    onTapLandmark: (WorldLandmark) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val infiniteTransition = rememberInfiniteTransition(label = "nature_ambience")
+    val pulse by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.28318f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2600),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ambience_phase"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .border(2.5.dp, Color(0xFF7F5539).copy(alpha = 0.5f), MaterialTheme.shapes.large)
+    ) {
+        val vwPx = with(density) { maxWidth.toPx() }
+        val vhPx = with(density) { maxHeight.toPx() }
+        val worldPx = max(vwPx, vhPx) * 2.45f
+        val worldDp = with(density) { worldPx.toDp() }
+
+        val targetCamX = (vwPx / 2f - uiState.posX * worldPx).coerceIn(vwPx - worldPx, 0f)
+        val targetCamY = (vhPx / 2f - uiState.posY * worldPx).coerceIn(vhPx - worldPx, 0f)
+
+        val camX by animateFloatAsState(
+            targetValue = targetCamX,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "cam_x"
+        )
+        val camY by animateFloatAsState(
+            targetValue = targetCamY,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "cam_y"
+        )
+
+        val animPlayerX by animateFloatAsState(
+            targetValue = uiState.posX,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "player_x"
+        )
+        val animPlayerY by animateFloatAsState(
+            targetValue = uiState.posY,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "player_y"
+        )
+
+        // Tap-to-walk layer + panoramic real nature illustration
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(worldPx, camX, camY) {
+                    detectTapGestures { tap ->
+                        val worldX = ((tap.x - camX) / worldPx).coerceIn(0.08f, 0.92f)
+                        val worldY = ((tap.y - camY) / worldPx).coerceIn(0.08f, 0.92f)
+                        onTapWorld(worldX, worldY)
+                    }
+                }
+        ) {
+            // Zoomed continuous painterly nature world
+            Image(
+                painter = painterResource(id = R.drawable.img_nature_world_1796551610275),
+                contentDescription = "Doğa keşif manzarası",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .requiredSize(worldDp)
+                    .offset { IntOffset(camX.roundToInt(), camY.roundToInt()) }
+            )
+
+            // Trail, ambient clouds, walk target ring, and Kaşif Efe + Pıtır character on Canvas
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Explorer trail path in soft warm cream
+                if (uiState.trailPoints.size >= 2) {
+                    val pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f), 0f)
+                    for (i in 0 until uiState.trailPoints.lastIndex) {
+                        val p1 = uiState.trailPoints[i]
+                        val p2 = uiState.trailPoints[i + 1]
+                        drawLine(
+                            color = Color(0xFFFFF8E7).copy(alpha = 0.72f),
+                            start = Offset(camX + p1.first * worldPx, camY + p1.second * worldPx),
+                            end = Offset(camX + p2.first * worldPx, camY + p2.second * worldPx),
+                            strokeWidth = 6f,
+                            cap = StrokeCap.Round,
+                            pathEffect = pathEffect
+                        )
+                    }
+                }
+
+                // Walk target ring when tapping a spot in nature
+                uiState.walkTarget?.let { (tx, ty) ->
+                    val targetScreen = Offset(camX + tx * worldPx, camY + ty * worldPx)
+                    val ringRadius = 18f + 5f * sin(pulse * 2f)
+                    drawCircle(
+                        color = TreasureGold.copy(alpha = 0.35f),
+                        radius = ringRadius + 6f,
+                        center = targetScreen
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = ringRadius,
+                        center = targetScreen,
+                        style = Stroke(width = 4f)
+                    )
+                }
+
+                // Kaşif Efe character in world coordinates
+                val bob = if (uiState.walkTarget != null) sin(pulse * 4f) * 4f else sin(pulse) * 1.5f
+                val efePos = Offset(
+                    x = camX + animPlayerX * worldPx,
+                    y = camY + animPlayerY * worldPx + bob
+                )
+
+                // Soft shadow under Efe
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.28f),
+                    topLeft = Offset(efePos.x - 18f, efePos.y + 14f),
+                    size = androidx.compose.ui.geometry.Size(36f, 12f)
+                )
+
+                // Backpack
+                drawCircle(
+                    color = Color(0xFF8D5B32),
+                    radius = 16f,
+                    center = Offset(efePos.x - uiState.facingDirection.dx * 7f, efePos.y + 2f)
+                )
+
+                // Jacket / body
+                drawCircle(
+                    color = AdventureGreen,
+                    radius = 17f,
+                    center = efePos
+                )
+
+                // Explorer hat brim & crown
+                drawOval(
+                    color = Color(0xFFDDA15E),
+                    topLeft = Offset(efePos.x - 18f, efePos.y - 24f),
+                    size = androidx.compose.ui.geometry.Size(36f, 14f)
+                )
+                drawCircle(
+                    color = Color(0xFFBC6C25),
+                    radius = 11f,
+                    center = Offset(efePos.x, efePos.y - 20f)
+                )
+
+                // Brass compass gleam held by Efe
+                drawCircle(
+                    color = TreasureGold,
+                    radius = 7f,
+                    center = Offset(efePos.x + 15f, efePos.y + 2f)
+                )
+
+                // Pıtır the colorful parrot fluttering beside Efe
+                val pitirOffset = Offset(
+                    x = efePos.x - 24f,
+                    y = efePos.y - 22f + sin(pulse * 2f) * 4f
+                )
+                drawCircle(color = Color(0xFFE63946), radius = 8f, center = pitirOffset)
+                drawCircle(color = Color(0xFF52B788), radius = 5f, center = Offset(pitirOffset.x - 5f, pitirOffset.y + 2f))
+                drawCircle(color = TreasureGold, radius = 3f, center = Offset(pitirOffset.x + 6f, pitirOffset.y - 1f))
+            }
+
+            // Organic Nature Landmarks overlaid directly at their terrain coordinates
+            WorldMapData.landmarks.forEach { landmark ->
+                val screenX = camX + landmark.x * worldPx
+                val screenY = camY + landmark.y * worldPx
+                if (screenX in -120f..(vwPx + 120f) && screenY in -120f..(vhPx + 120f)) {
+                    val isCompleted = landmark.questId != null && landmark.questId in uiState.completedQuestIds
+                    val isNearby = uiState.nearbyLandmark?.id == landmark.id
+                    val isMainTarget = uiState.nextMainTargetCoord == (landmark.x to landmark.y)
+
+                    NatureLandmarkPin(
+                        landmark = landmark,
+                        isCompleted = isCompleted,
+                        isNearby = isNearby,
+                        isMainTarget = isMainTarget,
+                        onClick = { onTapLandmark(landmark) },
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                (screenX - with(density) { 46.dp.toPx() }).roundToInt(),
+                                (screenY - with(density) { 30.dp.toPx() }).roundToInt()
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Floating Cardinal Direction Indicators around the real nature scene
+            CardinalOverlayPill(
+                text = "▲ KUZEY",
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+            )
+            CardinalOverlayPill(
+                text = "▼ GÜNEY",
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+            )
+            CardinalOverlayPill(
+                text = "◀ BATI",
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 8.dp)
+            )
+            CardinalOverlayPill(
+                text = "DOĞU ▶",
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NatureLandmarkPin(
+    landmark: WorldLandmark,
+    isCompleted: Boolean,
+    isNearby: Boolean,
+    isMainTarget: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val icon = when (landmark.landmarkType) {
+        LandmarkType.ANTHILL_MAIN, LandmarkType.ANTHILL_FREE -> Icons.Rounded.BugReport
+        LandmarkType.SUN_MEADOW_MAIN, LandmarkType.MORNING_SUN_FREE, LandmarkType.EVENING_COVE_FREE -> Icons.Rounded.WbSunny
+        LandmarkType.POLARIS_PEAK_MAIN, LandmarkType.STAR_STONE_FREE -> Icons.Rounded.NightlightRound
+        LandmarkType.MOSS_TREE_FREE -> Icons.Rounded.Park
+        LandmarkType.TREASURE_CHEST -> Icons.Rounded.Star
+        LandmarkType.START_CAMP -> Icons.Rounded.Explore
+    }
+
+    val badgeColor = when {
+        isCompleted -> AdventureGreen
+        isMainTarget -> TreasureGold
+        landmark.landmarkType == LandmarkType.START_CAMP -> NightSkyNavy
+        else -> TreasureAmber
+    }
+
+    Column(
+        modifier = modifier
+            .width(92.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (isNearby) 44.dp else 38.dp)
+                .clip(CircleShape)
+                .background(badgeColor)
+                .border(
+                    width = if (isNearby) 3.dp else 2.dp,
+                    color = Color.White,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isCompleted) Icons.Rounded.CheckCircle else icon,
+                contentDescription = landmark.title,
+                tint = if (isMainTarget && !isCompleted) Color(0xFF3E2600) else Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color.White.copy(alpha = 0.88f),
+            shadowElevation = 2.dp
+        ) {
+            Text(
+                text = landmark.title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF2B2118),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardinalOverlayPill(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = NightSkyNavy.copy(alpha = 0.80f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun HudChip(
     icon: ImageVector,
     text: String,
@@ -422,265 +743,8 @@ private fun HudChip(
 }
 
 @Composable
-private fun DirectionEdgeTag(text: String) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-private fun VerticalDirectionTag(text: String) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 8.dp)
-        )
-    }
-}
-
-@Composable
-private fun LocalViewportGrid(
-    uiState: GameUiState,
-    onTileClick: (Int, Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        for (dy in -1..1) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                for (dx in -1..1) {
-                    val tx = uiState.playerX + dx
-                    val ty = uiState.playerY + dy
-                    val isInside = tx in 0 until WorldMapData.GRID_SIZE &&
-                        ty in 0 until WorldMapData.GRID_SIZE
-                    val tile = if (isInside) uiState.worldGrid[ty][tx] else null
-                    val isCenter = dx == 0 && dy == 0
-                    val isAdjacentCardinal = abs(dx) + abs(dy) == 1
-
-                    LocalSceneTile(
-                        tile = tile,
-                        isPlayerHere = isCenter,
-                        isQuestCompleted = tile?.questId in uiState.completedQuestIds,
-                        isClickable = isAdjacentCardinal && tile != null,
-                        onClick = {
-                            if (tile != null && isAdjacentCardinal) {
-                                onTileClick(tile.x, tile.y)
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalSceneTile(
-    tile: MapTile?,
-    isPlayerHere: Boolean,
-    isQuestCompleted: Boolean,
-    isClickable: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val bgColor = when (tile?.biome) {
-        BiomeType.KUMSAL -> BiomeSand
-        BiomeType.CAYIR -> BiomeMeadow
-        BiomeType.ORMAN -> BiomeForest
-        BiomeType.TEPE -> BiomePeak
-        BiomeType.SU -> BiomeWater
-        null -> Color(0xFF457B9D)
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .border(
-                width = if (isPlayerHere) 3.dp else 1.5.dp,
-                color = if (isPlayerHere) TreasureGold else Color.White.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(16.dp)
-            )
-            .then(
-                if (isClickable) {
-                    Modifier.clickable(onClick = onClick)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (tile == null || tile.biome == BiomeType.SU) {
-            // Animated-feel wave decoration for sea border/pond
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val wavePath = Path().apply {
-                    moveTo(w * 0.15f, h * 0.4f)
-                    quadraticTo(w * 0.35f, h * 0.25f, w * 0.5f, h * 0.4f)
-                    quadraticTo(w * 0.65f, h * 0.55f, w * 0.85f, h * 0.4f)
-                }
-                drawPath(
-                    path = wavePath,
-                    color = Color.White.copy(alpha = 0.55f),
-                    style = Stroke(width = 5f, cap = StrokeCap.Round)
-                )
-            }
-            Text(
-                text = if (tile == null) "Deniz" else "Su",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-        } else {
-            // Subtle biome art in tile background
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                when (tile.biome) {
-                    BiomeType.ORMAN -> {
-                        drawCircle(
-                            color = Color(0xFF2D6A4F).copy(alpha = 0.25f),
-                            radius = size.minDimension * 0.22f,
-                            center = Offset(size.width * 0.25f, size.height * 0.28f)
-                        )
-                        drawCircle(
-                            color = Color(0xFF2D6A4F).copy(alpha = 0.25f),
-                            radius = size.minDimension * 0.18f,
-                            center = Offset(size.width * 0.78f, size.height * 0.72f)
-                        )
-                    }
-                    BiomeType.TEPE -> {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.22f),
-                            radius = 5f,
-                            center = Offset(size.width * 0.22f, size.height * 0.22f)
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.28f),
-                            radius = 4f,
-                            center = Offset(size.width * 0.78f, size.height * 0.25f)
-                        )
-                    }
-                    else -> Unit
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                if (isPlayerHere) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(AdventureGreen)
-                            .border(2.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Efe",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = tile.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF1F1A14),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                } else if (tile.landmark != LandmarkType.NONE) {
-                    val icon = landmarkIcon(tile.landmark)
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isQuestCompleted) {
-                                    AdventureGreen.copy(alpha = 0.9f)
-                                } else {
-                                    TreasureAmber
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isQuestCompleted) Icons.Rounded.CheckCircle else icon,
-                            contentDescription = tile.title,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = tile.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (tile.biome == BiomeType.TEPE) Color.White else Color(0xFF1F1A14),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                } else {
-                    Text(
-                        text = tile.biome.displayName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (tile.biome == BiomeType.TEPE) {
-                            Color.White.copy(alpha = 0.9f)
-                        } else {
-                            Color(0xFF2B2118).copy(alpha = 0.78f)
-                        },
-                        maxLines = 2,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun landmarkIcon(landmark: LandmarkType): ImageVector = when (landmark) {
-    LandmarkType.ANTHILL_MAIN, LandmarkType.ANTHILL_FREE -> Icons.Rounded.BugReport
-    LandmarkType.SUN_MEADOW_MAIN, LandmarkType.MORNING_SUN_FREE, LandmarkType.EVENING_COVE_FREE -> Icons.Rounded.WbSunny
-    LandmarkType.POLARIS_PEAK_MAIN, LandmarkType.STAR_STONE_FREE -> Icons.Rounded.NightlightRound
-    LandmarkType.MOSS_TREE_FREE -> Icons.Rounded.Park
-    LandmarkType.TREASURE_CHEST -> Icons.Rounded.Star
-    LandmarkType.START_CAMP, LandmarkType.NONE -> Icons.Rounded.Explore
-}
-
-@Composable
 private fun CompassWalkPad(
-    onMove: (Direction) -> Unit,
+    onStepDirection: (Direction) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -697,7 +761,7 @@ private fun CompassWalkPad(
             DirectionMoveButton(
                 label = "Kuzey",
                 icon = Icons.Rounded.KeyboardArrowUp,
-                onClick = { onMove(Direction.KUZEY) },
+                onStep = { onStepDirection(Direction.KUZEY) },
                 testTag = "move_north_button"
             )
 
@@ -708,8 +772,8 @@ private fun CompassWalkPad(
             ) {
                 DirectionMoveButton(
                     label = "Batı",
-                    icon = Icons.Rounded.KeyboardArrowLeft,
-                    onClick = { onMove(Direction.BATI) },
+                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    onStep = { onStepDirection(Direction.BATI) },
                     testTag = "move_west_button",
                     modifier = Modifier.weight(1f)
                 )
@@ -729,8 +793,8 @@ private fun CompassWalkPad(
                 }
                 DirectionMoveButton(
                     label = "Doğu",
-                    icon = Icons.Rounded.KeyboardArrowRight,
-                    onClick = { onMove(Direction.DOGU) },
+                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    onStep = { onStepDirection(Direction.DOGU) },
                     testTag = "move_east_button",
                     modifier = Modifier.weight(1f)
                 )
@@ -739,7 +803,7 @@ private fun CompassWalkPad(
             DirectionMoveButton(
                 label = "Güney",
                 icon = Icons.Rounded.KeyboardArrowDown,
-                onClick = { onMove(Direction.GUNEY) },
+                onStep = { onStepDirection(Direction.GUNEY) },
                 testTag = "move_south_button"
             )
         }
@@ -750,12 +814,26 @@ private fun CompassWalkPad(
 private fun DirectionMoveButton(
     label: String,
     icon: ImageVector,
-    onClick: () -> Unit,
+    onStep: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            delay(140L)
+            while (true) {
+                onStep()
+                delay(55L)
+            }
+        }
+    }
+
     FilledTonalButton(
-        onClick = onClick,
+        onClick = onStep,
+        interactionSource = interactionSource,
         modifier = modifier
             .height(50.dp)
             .testTag(testTag),

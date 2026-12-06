@@ -144,8 +144,8 @@ fun ExplorerBagOverlay(
                     BadgeRowCard(
                         quest = quest,
                         isUnlocked = quest.id in uiState.completedQuestIds,
-                        playerX = uiState.playerX,
-                        playerY = uiState.playerY
+                        playerX = uiState.posX,
+                        playerY = uiState.posY
                     )
                 }
 
@@ -158,8 +158,8 @@ fun ExplorerBagOverlay(
                     BadgeRowCard(
                         quest = quest,
                         isUnlocked = quest.id in uiState.completedQuestIds,
-                        playerX = uiState.playerX,
-                        playerY = uiState.playerY
+                        playerX = uiState.posX,
+                        playerY = uiState.posY
                     )
                 }
 
@@ -201,14 +201,14 @@ private fun SummaryStat(label: String, value: String) {
 private fun BadgeRowCard(
     quest: Quest,
     isUnlocked: Boolean,
-    playerX: Int,
-    playerY: Int
+    playerX: Float,
+    playerY: Float
 ) {
     val directionHint = WorldMapData.getRelativeDirectionHint(
         playerX,
         playerY,
-        quest.tileX,
-        quest.tileY
+        quest.posX,
+        quest.posY
     )
 
     Surface(
