@@ -1,0 +1,6 @@
+{
+  "name": "Kaşif Efe",
+  "description": "2. sınıf Hayat Bilgisi dersi için doğaya bakarak yön bulma ve büyük haritalı hazine avı oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Kaşif Efe</string>
+    <string name="welcome_subtitle">Doğaya Bak, Yönünü Bul, Hazineye Ulaş!</string>
+    <string name="welcome_story">Merhaba minik kaşif! Altın Pusula Adası\'nda büyük bir hazine gizli. Parşömen haritana göz at, doğadaki ipuçlarını incele ve doğru yöne ilerle!</string>
+    <string name="start_adventure">Maceraya Başla</string>
+    <string name="continue_adventure">Maceraya Devam Et</string>
+    <string name="reset_adventure">Yeni Macera</string>
+    <string name="open_map">Hazine Haritası</string>
+    <string name="open_bag">Kaşif Çantası</string>
+    <string name="open_nature_tool">Doğayı İncele</string>
+    <string name="tts_on">Sesli Okuma Açık</string>
+    <string name="tts_off">Sesli Okuma Kapalı</string>
+    <string name="dir_north">Kuzey</string>
+    <string name="dir_south">Güney</string>
+    <string name="dir_east">Doğu</string>
+    <string name="dir_west">Batı</string>
+    <string name="close_label">Kapat</string>
+    <string name="back_label">Geri</string>
+    <string name="verify_direction">Yönü Onayla</string>
+    <string name="victory_title">Büyük Hazineyi Buldun!</string>
+    <string name="victory_keep_exploring">Serbest Görevlere Devam Et</string>
+</resources>
